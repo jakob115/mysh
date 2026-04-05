@@ -1,4 +1,3 @@
-
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,13 +9,24 @@ char *tokens[MAX_TOKENS];
 int tokenCount = 0;
 
 int debug = 0;
-char *prompt = "mysh\n";
+char prompt[9] = "mysh";
+
+typedef enum {
+    ERROR,
+    CORRECT,
+
+    PRINT_DEBUG,
+    SET_DEBUG,
+    PRINT_PROMPT,
+    SET_PROMPT,
+
+} commandType;
 
 int tokenize(char *line);
 void printTokens(void);
 void printCommand(void);
-int parse(void);
-void executeCommand(int r);
+commandType parse(void);
+void executeCommand(commandType r);
 
 int main(void) {
 
@@ -44,7 +54,7 @@ int main(void) {
         if (debug > 0) printTokens();
         int r = parse();
         if (debug > 0) printCommand();
-        if (r == -1) {
+        if (r == ERROR) {
             fprintf(stderr, "Error while parsing input\n");
             return 1;
         } else executeCommand(r);
@@ -142,8 +152,8 @@ void printCommand(void) {
     }
 }
 
-int parse(void) {
-    if (tokenCount == 0) return 0;
+commandType parse(void) {
+    if (tokenCount == 0) return CORRECT;
 
     bool inputRedirect = false;
     char *inputRedirect_arg;
@@ -152,17 +162,17 @@ int parse(void) {
 
     if (strcmp(tokens[0], "debug") == 0) {
         if (tokenCount == 1) {
-            return -2;
+            return PRINT_DEBUG;
         } else if (tokenCount == 2 || tokenCount == 3 && strcmp(tokens[2], "&")) {
-            return -3;
-        } else return -1;
+            return SET_DEBUG;
+        } else return ERROR;
     } else if (strcmp(tokens[0], "prompt") == 0) {
         if (tokenCount == 1) {
-            return -4;
+            return PRINT_PROMPT;
         } else if (tokenCount == 2) {
-            if (strlen(tokens[1]) > 8) return -1;
-            return -5;
-        } else return -1;
+            if (strlen(tokens[1]) > 8) return ERROR;
+            return SET_PROMPT;
+        } else return ERROR;
     }
 
     for (int i = 0; i < tokenCount; i++) {
@@ -187,17 +197,17 @@ int parse(void) {
         printf("Background: 1\n");
     }
 
-    return 0;
+    return CORRECT;
 }
 
-void executeCommand(int r) {
-    if (r == -2) {
+void executeCommand(commandType r) {
+    if (r == PRINT_DEBUG) {
         printf("%i\n", debug);
-    } else if (r == -3) {
+    } else if (r == SET_DEBUG) {
         debug = atoi(tokens[1]);
-    } else if (r == -4) {
+    } else if (r == PRINT_PROMPT) {
         printf("%s\n", prompt);
-    } else if (r == -5) {
-        prompt = tokens[1];
+    } else if (r == SET_PROMPT) {
+        strcpy(prompt, tokens[1]);
     }
 }
