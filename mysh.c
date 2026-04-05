@@ -10,11 +10,13 @@ char *tokens[MAX_TOKENS];
 int tokenCount = 0;
 
 int debug = 0;
+char *prompt = "mysh\n";
 
 int tokenize(char *line);
 void printTokens(void);
 void printCommand(void);
 int parse(void);
+void executeCommand(int r);
 
 int main(void) {
 
@@ -33,9 +35,8 @@ int main(void) {
         }
 
         line[strcspn(line, "\n")] = '\0';
-        strcpy(originalLine, line);
 
-        if (debug > 0) printf("Input line: '%s'\n", originalLine);
+        if (debug > 0) printf("Input line: '%s'\n", line);
         if (tokenize(line) == -1) {
             fprintf(stderr, "Error while tokenizing input\n");
             return 1;
@@ -46,13 +47,7 @@ int main(void) {
         if (r == -1) {
             fprintf(stderr, "Error while parsing input\n");
             return 1;
-        } else if (r == -3) {
-            printf("%i\n", debug);
-        } else if (r == -2) {
-            debug = 0;
-        } else if (r != 0) {
-            debug = r;
-        }
+        } else executeCommand(r);
     }
 
     return 0;
@@ -154,23 +149,23 @@ int parse(void) {
     char *inputRedirect_arg;
     bool outputRedirect = false;
     char *outputRedirect_arg;
-    bool debugCommand = false;
-    bool debugChange = false;
-    int newDebug = 0;
-    bool showDebugStatus = false;
+
+    if (strcmp(tokens[0], "debug") == 0) {
+        if (tokenCount == 1) {
+            return -2;
+        } else if (tokenCount == 2 || tokenCount == 3 && strcmp(tokens[2], "&")) {
+            return -3;
+        } else return -1;
+    } else if (strcmp(tokens[0], "prompt") == 0) {
+        if (tokenCount == 1) {
+            return -4;
+        } else if (tokenCount == 2) {
+            if (strlen(tokens[1]) > 8) return -1;
+            return -5;
+        } else return -1;
+    }
 
     for (int i = 0; i < tokenCount; i++) {
-
-        if (debugCommand) {
-            debugCommand = false;
-            if (strcmp(tokens[i], "&") == 0) {
-                showDebugStatus = true;
-                continue;
-            }
-            debugChange = true;
-            newDebug = atoi(tokens[i]);
-            continue;
-        }
 
         char c = tokens[i][0];
         if (c == '<') {
@@ -179,9 +174,6 @@ int parse(void) {
         } else if (c == '>') {
             outputRedirect = true;
             outputRedirect_arg = &tokens[i][1];
-        } else if (strcmp(tokens[i], "debug") == 0) {
-            debugCommand = true;
-            if (i == tokenCount - 1) showDebugStatus = true;
         }
     }
 
@@ -195,9 +187,17 @@ int parse(void) {
         printf("Background: 1\n");
     }
 
-    if (showDebugStatus) return -3;
-    if (debugChange && !newDebug) return -2;      // debug = 0
-    if (debugChange && newDebug) return newDebug; // debug = atoi(tokens[i])
     return 0;
 }
 
+void executeCommand(int r) {
+    if (r == -2) {
+        printf("%i\n", debug);
+    } else if (r == -3) {
+        debug = atoi(tokens[1]);
+    } else if (r == -4) {
+        printf("%s\n", prompt);
+    } else if (r == -5) {
+        prompt = tokens[1];
+    }
+}
