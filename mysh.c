@@ -7,6 +7,45 @@
 char *tokens[MAX_TOKENS];
 int tokenCount = 0;
 
+int tokenize(char *line);
+void printTokens(void);
+int parse(void);
+
+int main(void) {
+
+    char line[128];
+    char originalLine[128];
+    bool interactive = isatty(STDIN_FILENO);
+
+    while (true) {
+        if (interactive) {
+            printf("mysh> ");
+            fflush(stdout);
+        }
+
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            break;
+        }
+
+        line[strcspn(line, "\n")] = '\0';
+        strcpy(originalLine, line);
+
+        printf("Input line: '%s'\n", originalLine);
+        if (tokenize(line) == -1) {
+            fprintf(stderr, "Error while tokenizing input\n");
+            return 1;
+        }
+        printTokens();
+        if (parse() == -1) {
+            fprintf(stderr, "Error while parsing input\n");
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+
 int tokenize(char *line) {
 
     int i = 0;
@@ -67,35 +106,43 @@ int tokenize(char *line) {
     return 0;
 }
 
-int main(void) {
+void printTokens(void) {
+    for (int i = 0; i < tokenCount; i++) {
+        printf("Token %d: '%s'\n", i, tokens[i]);
+    }
+}
 
-    char line[128];
-    char originalLine[128];
-    bool interactive = isatty(STDIN_FILENO);
+int parse(void) {
+    bool inputRedirect = false;
+    char *inputRedirect_arg;
+    bool outputRedirect = false;
+    char *outputRedirect_arg;
+    bool runInBg = false;
 
-    while (true) {
-        if (interactive) {
-            printf("mysh> ");
-            fflush(stdout);
-        }
+    for (int i = 0; i < tokenCount; i++) { // <= ???
 
-        if (fgets(line, sizeof(line), stdin) == NULL) {
-            break;
-        }
-
-        line[strcspn(line, "\n")] = '\0';
-        strcpy(originalLine, line);
-
-        if (tokenize(line) == -1) {
-            fprintf(stderr, "Error while tokenizing input\n");
-            return 1;
-        }
-
-        printf("Input line: '%s'\n", originalLine);
-        for (int i = 0; i < tokenCount; i++) {
-            printf("Token %d: '%s'\n", i, tokens[i]);
+        char c = tokens[i][0];
+        if (c == '<') {
+            inputRedirect = true;
+            inputRedirect_arg = &tokens[i][1];
+        } else if (c == '>') {
+            outputRedirect = true;
+            outputRedirect_arg = &tokens[i][1];
+        } else if (c == '&') {
+            runInBg = true;
         }
     }
+
+    if (inputRedirect) {
+        printf("Input redirect: '%s'\n", inputRedirect_arg);
+    }
+    if (outputRedirect) {
+        printf("Output redirect: '%s'\n", outputRedirect_arg);
+    }
+    if (runInBg) {
+        printf("Background: %i\n", runInBg);
+    }
+
 
     return 0;
 }
