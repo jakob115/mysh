@@ -17,27 +17,42 @@ typedef enum {
     UNKNOWN_COMMAND,
     FALSE_INPUT, // not error, change exit status
 
-    PRINT_DEBUG,
+    OUTPUT_DEBUG,
     SET_DEBUG,
-    PRINT_PROMPT,
+    OUTPUT_PROMPT,
     SET_PROMPT,
-    PRINT_STATUS,
+    OUTPUT_STATUS,
     EXIT_WITH_NEW_STATUS,
     EXIT_WITH_PREV_STATUS,
+    PRINT,
+    ECHO,
+    LEN,
+    SUM,
+    CALC,
+    BASENAME,
+    DIRNAME,
 
-} commandType;
+} CommandType;
 
 int tokenize(char *line);
 void printTokens(void);
-void printCommand(void);
+void printCommand(CommandType type);
 
-commandType parseDebug(void);
-commandType parsePrompt(void);
-commandType parseStatus(void);
-commandType parseExit(void);
-commandType parse(void);
+CommandType parseDebug(void);
+CommandType parsePrompt(void);
+CommandType parseStatus(void);
+CommandType parseExit(void);
+CommandType parsePrint(void);
+CommandType parseEcho(void);
+CommandType parseLen(void);
+CommandType parseSum(void);
+CommandType parseCalc(void);
+CommandType parseBasename(void);
+CommandType parseDirname(void);
 
-void executeCommand(commandType r);
+CommandType parse(void);
+
+void executeCommand(CommandType type);
 
 int main(void) {
 
@@ -65,14 +80,14 @@ int main(void) {
 
         if (debug > 0) printTokens();
 
-        commandType r = parse();
+        CommandType r = parse();
 
-        if (debug > 0) printCommand();
+        if (debug > 0) printCommand(r);
 
         executeCommand(r);
     }
 
-    return 0;
+    return exitStatus;
 }
 
 
@@ -133,7 +148,7 @@ int tokenize(char *line) {
         i++;
     }
 
-    return 0;
+    return exitStatus;
 }
 
 void printTokens(void) {
@@ -142,9 +157,9 @@ void printTokens(void) {
     }
 }
 
-void printCommand(void) {
+void printCommand(CommandType type) {
     if (tokenCount == 0) return;
-    if (strcmp(tokens[0], "debug") == 0) {
+    if (type != UNKNOWN_COMMAND) {
         printf("Executing builtin '%s' in ", tokens[0]);
         if (strcmp(tokens[tokenCount - 1], "&") == 0) {
             printf("background\n");
@@ -162,36 +177,78 @@ void printCommand(void) {
     }
 }
 
-commandType parseDebug(void) {
-    if (tokenCount == 1) return PRINT_DEBUG;
+CommandType parseDebug(void) {
+    if (tokenCount == 1) return OUTPUT_DEBUG;
     else if (tokenCount == 2) return SET_DEBUG;
     else if (tokenCount == 3 && strcmp(tokens[2], "&") == 0) return SET_DEBUG;
     return FALSE_INPUT;
 }
 
-commandType parsePrompt(void) {
-    if (tokenCount == 1) return PRINT_PROMPT;
+CommandType parsePrompt(void) {
+    if (tokenCount == 1) return OUTPUT_PROMPT;
     else if (tokenCount == 2 && strlen(tokens[1]) <= 8) return SET_PROMPT;
     return FALSE_INPUT;
 }
 
-commandType parseStatus(void) {
-    if (tokenCount == 1) return PRINT_STATUS;
+CommandType parseStatus(void) {
+    if (tokenCount == 1) return OUTPUT_STATUS;
     return FALSE_INPUT;
 }
 
-commandType parseExit(void) {
+CommandType parseExit(void) {
     if (tokenCount == 2) return EXIT_WITH_NEW_STATUS;
     else if (tokenCount == 1) return EXIT_WITH_PREV_STATUS;
     return FALSE_INPUT;
 }
 
-commandType parse(void) {
+CommandType parsePrint(void) {
+    if (tokenCount > 1) return PRINT;
+    return FALSE_INPUT;
+}
+
+CommandType parseEcho(void) {
+    if (tokenCount > 0) return ECHO;
+    return FALSE_INPUT;
+}
+
+CommandType parseLen(void) {
+    if (tokenCount > 0) return LEN;
+    return FALSE_INPUT;
+}
+
+CommandType parseSum(void) {
+    if (tokenCount > 0) return SUM;
+    return FALSE_INPUT;
+}
+
+CommandType parseCalc(void) {
+    if (tokenCount == 4) return CALC;
+    return FALSE_INPUT;
+}
+
+CommandType parseBasename(void) {
+    if (tokenCount == 2) return BASENAME;
+    return FALSE_INPUT;
+}
+
+CommandType parseDirname(void) {
+    if (tokenCount == 2) return DIRNAME;
+    return FALSE_INPUT;
+}
+
+CommandType parse(void) {
     if (tokenCount == 0) return EMPTY;
     else if (strcmp(tokens[0], "debug") == 0) return parseDebug();
     else if (strcmp(tokens[0], "prompt") == 0) return parsePrompt();
     else if (strcmp(tokens[0], "status") == 0) return parseStatus();
     else if (strcmp(tokens[0], "exit") == 0) return parseExit();
+    else if (strcmp(tokens[0], "print") == 0) return parsePrint();
+    else if (strcmp(tokens[0], "echo") == 0) return parseEcho();
+    else if (strcmp(tokens[0], "len") == 0) return parseLen();
+    else if (strcmp(tokens[0], "sum") == 0) return parseSum();
+    else if (strcmp(tokens[0], "calc") == 0) return parseCalc();
+    else if (strcmp(tokens[0], "basename") == 0) return parseBasename();
+    else if (strcmp(tokens[0], "dirname") == 0) return parseDirname();
 
 
     bool inputRedirect = false;
@@ -220,8 +277,8 @@ commandType parse(void) {
     return UNKNOWN_COMMAND;
 }
 
-void executeCommand(commandType r) {
-    switch (r) {
+void executeCommand(CommandType type) {
+    switch (type) {
     case EMPTY:
         break;
     case UNKNOWN_COMMAND:
@@ -230,7 +287,7 @@ void executeCommand(commandType r) {
     case FALSE_INPUT:
         exitStatus = 1;
         break;
-    case PRINT_DEBUG:
+    case OUTPUT_DEBUG:
         printf("%i\n", debug);
         exitStatus = 0;
         break;
@@ -238,7 +295,7 @@ void executeCommand(commandType r) {
         debug = atoi(tokens[1]);
         exitStatus = 0;
         break;
-    case PRINT_PROMPT:
+    case OUTPUT_PROMPT:
         printf("%s\n", prompt);
         exitStatus = 0;
         break;
@@ -246,7 +303,7 @@ void executeCommand(commandType r) {
         strcpy(prompt, tokens[1]);
         exitStatus = 0;
         break;
-    case PRINT_STATUS:
+    case OUTPUT_STATUS:
         printf("%i\n", exitStatus);
         break;
     case EXIT_WITH_NEW_STATUS:
@@ -255,6 +312,83 @@ void executeCommand(commandType r) {
     case EXIT_WITH_PREV_STATUS:
         exit(exitStatus);
         break;
+    case PRINT:
+        for (int i = 1; i < tokenCount; i++) {
+            printf("%s", tokens[i]);
+            if (i != tokenCount - 1) printf(" ");
+        }
+        break;
+    case ECHO:
+        for (int i = 1; i < tokenCount; i++) {
+            printf("%s", tokens[i]);
+            if (i != tokenCount - 1) printf(" ");
+        }
+        printf("\n");
+        break;
+    case LEN: {
+        int length = 0;
+        for (int i = 1; i < tokenCount; i++) {
+            length += strlen(tokens[i]);
+        }
+        printf("%i\n", length);
+    } break;
+    case SUM: {
+        int sum = 0;
+        for (int i = 1; i < tokenCount; i++) {
+            sum += atoi(tokens[i]);
+        }
+        printf("%i\n", sum);
+    } break;
+    case CALC: {
+        int a = atoi(tokens[1]);
+        char *op = tokens[2];
+        int b = atoi(tokens[3]);
+
+        int answer = 0;
+        if (strcmp(op, "+") == 0) {
+            answer = a + b;
+        } else if (strcmp(op, "-") == 0) {
+            answer = a - b;
+        } else if (strcmp(op, "*") == 0) {
+            answer = a * b;
+        } else if (strcmp(op, "/") == 0) {
+            answer = a / b;
+        } else if (strcmp(op, "%") == 0) {
+            answer = a % b;
+        } else {
+            printf("Error: not valid operator in builtin command 'calc' %s\n", op);
+            exit(1);
+        }
+        printf("%i\n", answer);
+    } break;
+    case BASENAME: {
+        char *last = tokens[1];
+        for (int i = 0; i < strlen(tokens[1]) - 1; i++) {
+            if (tokens[1][i] == '/' && i != strlen(tokens[1]) - 2) {
+                last = &tokens[1][i + 1];
+            }
+        }
+        printf("%s\n", last);
+    } break;
+    case DIRNAME: {
+        char beforeLast[1024];
+        strcpy(beforeLast, tokens[1]);
+
+        int foundSlash = 0;
+        for (int i = strlen(tokens[1]) - 2; i >= 0; i--) {
+            if (tokens[1][i] == '/') {
+                foundSlash = 1;
+                beforeLast[i] = '\0';
+                break;
+            }
+        }
+        if (!foundSlash) {
+            printf("Error: no '/' found in builtin DIRNAME command\n");
+            exit(1);
+        } else {
+            printf("%s\n", beforeLast);
+        }
+    } break;
     default:
         fprintf(stderr, "Error while parsing command\n");
         exit(1);
