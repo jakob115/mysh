@@ -31,6 +31,13 @@ typedef enum {
     CALC,
     BASENAME,
     DIRNAME,
+    DIRCH_PATH,
+    DIRCH_ROOT,
+    DIRWD_BASE,
+    DIRWD_FULL,
+    DIRMK,
+    DIRRM,
+    DIRLS,
 
 } CommandType;
 
@@ -49,6 +56,11 @@ CommandType parseSum(void);
 CommandType parseCalc(void);
 CommandType parseBasename(void);
 CommandType parseDirname(void);
+CommandType parseDirch(void);
+CommandType parseDirwd(void);
+CommandType parseDirmk(void);
+CommandType parseDirrm(void);
+CommandType parseDirls(void);
 
 CommandType parse(void);
 
@@ -236,6 +248,34 @@ CommandType parseDirname(void) {
     return FALSE_INPUT;
 }
 
+CommandType parseDirch(void) {
+    if (tokenCount == 1) return DIRCH_ROOT;
+    else if (tokenCount == 2) return DIRCH_PATH;
+    return FALSE_INPUT;
+}
+
+CommandType parseDirwd(void) {
+    if (tokenCount == 1) return DIRWD_BASE;
+    else if (tokenCount == 2 && strcmp(tokens[1], "base") == 0) return DIRWD_BASE;
+    else if (tokenCount == 2 && strcmp(tokens[1], "full") == 0) return DIRWD_FULL;
+    return FALSE_INPUT;
+}
+
+CommandType parseDirmk(void) {
+    if (tokenCount == 2) return DIRMK;
+    return FALSE_INPUT;
+}
+
+CommandType parseDirrm(void) {
+    if (tokenCount == 2) return DIRRM;
+    return FALSE_INPUT;
+}
+
+CommandType parseDirls(void) {
+    if (tokenCount == 2) return DIRLS;
+    return FALSE_INPUT;
+}
+
 CommandType parse(void) {
     if (tokenCount == 0) return EMPTY;
     else if (strcmp(tokens[0], "debug") == 0) return parseDebug();
@@ -249,6 +289,11 @@ CommandType parse(void) {
     else if (strcmp(tokens[0], "calc") == 0) return parseCalc();
     else if (strcmp(tokens[0], "basename") == 0) return parseBasename();
     else if (strcmp(tokens[0], "dirname") == 0) return parseDirname();
+    else if (strcmp(tokens[0], "dirch") == 0) return parseDirch();
+    else if (strcmp(tokens[0], "dirwd") == 0) return parseDirwd();
+    else if (strcmp(tokens[0], "dirmk") == 0) return parseDirmk();
+    else if (strcmp(tokens[0], "dirrm") == 0) return parseDirrm();
+    else if (strcmp(tokens[0], "dirls") == 0) return parseDirls();
 
 
     bool inputRedirect = false;
@@ -388,6 +433,52 @@ void executeCommand(CommandType type) {
         } else {
             printf("%s\n", beforeLast);
         }
+    } break;
+    case DIRCH_PATH: {
+        if (chdir(tokens[1]) != 0) {
+            printf("dirch: No such file or directory\n");
+            exitStatus = 2;
+            break;
+        }
+    } break;
+    case DIRCH_ROOT: {
+        if (chdir("/") != 0) {
+            printf("Error: directory not found: %s\n", tokens[2]);
+            exitStatus = 2;
+            break;
+        }
+    } break;
+    case DIRWD_BASE: {
+        char cwd[1024];
+        if (getcwd(cwd, sizeof(cwd)) == NULL) {
+            printf("Error: current working directory not found\n");
+            exitStatus = 2;
+            break;
+        }
+
+        char *last = cwd;
+        for (int i = 0; i < strlen(cwd) - 1; i++) {
+            if (cwd[i] == '/' && i != strlen(cwd) - 2) {
+                last = &cwd[i + 1];
+            }
+        }
+        printf("%s\n", last);
+
+    } break;
+    case DIRWD_FULL: {
+        char cwd[1024];
+        if (getcwd(cwd, sizeof(cwd)) == NULL) {
+            printf("Error: current working directory not found\n");
+            exitStatus = 2;
+            break;
+        }
+        printf("%s\n", cwd);
+    } break;
+    case DIRMK: {
+    } break;
+    case DIRRM: {
+    } break;
+    case DIRLS: {
     } break;
     default:
         fprintf(stderr, "Error while parsing command\n");
