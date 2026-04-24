@@ -1,3 +1,5 @@
+#include <dirent.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,22 +77,22 @@ typedef struct {
 } DispatchTable;
 
 const DispatchTable dispatchTable[] = {
-    {"debug", parseDebug},
-    {"prompt", parsePrompt},
-    {"status", parseStatus},
-    {"exit", parseExit},
-    {"print", parsePrint},
-    {"echo", parseEcho},
-    {"len", parseLen},
-    {"sum", parseSum},
-    {"calc", parseCalc},
+    {"debug",    parseDebug   },
+    {"prompt",   parsePrompt  },
+    {"status",   parseStatus  },
+    {"exit",     parseExit    },
+    {"print",    parsePrint   },
+    {"echo",     parseEcho    },
+    {"len",      parseLen     },
+    {"sum",      parseSum     },
+    {"calc",     parseCalc    },
     {"basename", parseBasename},
-    {"dirname", parseDirname},
-    {"dirch", parseDirch},
-    {"dirwd", parseDirwd},
-    {"dirmk", parseDirmk},
-    {"dirrm", parseDirrm},
-    {"dirls", parseDirls},
+    {"dirname",  parseDirname },
+    {"dirch",    parseDirch   },
+    {"dirwd",    parseDirwd   },
+    {"dirmk",    parseDirmk   },
+    {"dirrm",    parseDirrm   },
+    {"dirls",    parseDirls   },
 };
 
 void executeCommand(CommandType type);
@@ -308,7 +310,7 @@ CommandType parseDirls(void) {
 
 CommandType parse(void) {
     if (tokenCount == 0) return EMPTY;
-    
+
     for (size_t i = 0; i < sizeof(dispatchTable) / sizeof(dispatchTable[0]); i++) {
         if (strcmp(tokens[0], dispatchTable[i].name) == 0) {
             return dispatchTable[i].parse();
@@ -378,6 +380,7 @@ void executePrint(void) {
         printf("%s", tokens[i]);
         if (i != tokenCount - 1) printf(" ");
     }
+    exitStatus = 0;
 }
 
 void executeEcho(void) {
@@ -386,6 +389,7 @@ void executeEcho(void) {
         if (i != tokenCount - 1) printf(" ");
     }
     printf("\n");
+    exitStatus = 0;
 }
 
 void executeLen(void) {
@@ -394,6 +398,7 @@ void executeLen(void) {
         length += strlen(tokens[i]);
     }
     printf("%i\n", length);
+    exitStatus = 0;
 }
 
 void executeSum(void) {
@@ -402,6 +407,7 @@ void executeSum(void) {
         sum += atoi(tokens[i]);
     }
     printf("%i\n", sum);
+    exitStatus = 0;
 }
 
 void executeCalc(void) {
@@ -422,9 +428,11 @@ void executeCalc(void) {
         answer = a % b;
     } else {
         printf("Error: not valid operator in builtin command 'calc' %s\n", op);
-        exit(1);
+        exitStatus = 1;
+        return;
     }
     printf("%i\n", answer);
+    exitStatus = 0;
 }
 
 void executeBasename(void) {
@@ -435,6 +443,7 @@ void executeBasename(void) {
         }
     }
     printf("%s\n", last);
+    exitStatus = 0;
 }
 
 void executeDirname(void) {
@@ -451,24 +460,30 @@ void executeDirname(void) {
     }
     if (!foundSlash) {
         printf("Error: no '/' found in builtin DIRNAME command\n");
-        exit(1);
+        exitStatus = 1;
+        return;
     } else {
         printf("%s\n", beforeLast);
     }
+    exitStatus = 0;
 }
 
 void executeDirchPath(void) {
     if (chdir(tokens[1]) != 0) {
         printf("dirch: No such file or directory\n");
         exitStatus = 2;
+        return;
     }
+    exitStatus = 0;
 }
 
 void executeDirchRoot(void) {
     if (chdir("/") != 0) {
         printf("Error: directory not found: %s\n", tokens[2]);
         exitStatus = 2;
+        return;
     }
+    exitStatus = 0;
 }
 
 void executeDirwdBase(void) {
@@ -486,6 +501,7 @@ void executeDirwdBase(void) {
         }
     }
     printf("%s\n", last);
+    exitStatus = 0;
 }
 
 void executeDirwdFull(void) {
@@ -496,27 +512,100 @@ void executeDirwdFull(void) {
         return;
     }
     printf("%s\n", cwd);
+    exitStatus = 0;
 }
 
 void executeDirmk(void) {
-    if (stat(tokens[1], NULL) == -1) {
-        if (mkdir(tokens[1], 0700) == -1) {
-            printf("Error: while creating directory %s\n", tokens[1]);
-            exitStatus = 2;
-        }
-    } else {
-        printf("Error: while creating directory: directory already exists %s\n", tokens[1]);
-        exitStatus = 2;
+    if (mkdir(tokens[1], 0700) == -1) {
+        printf("dirmk: File exists\n");
+        exitStatus = 17;
+        return;
     }
+    exitStatus = 0;
+}
+
+int rmDir(char *dirPath) {
+    DIR *dir = opendir(dirPath);
+    struct dirent *entry;
+    if (dir == NULL) {
+        printf("dirrm: No such file or directory\n");
+        exitStatus = 2;
+        return -1;
+    }
+
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 ||
+            strcmp(entry->d_name, "..") == 0) continue;
+
+
+        char entryPath[1024];
+        snprintf(entryPath, sizeof(entryPath), "%s/%s", dirPath, entry->d_name);
+
+        struct stat dir_stat;
+        if (stat(entryPath, &dir_stat) != 0) {
+            closedir(dir);
+            printf("dirrm: No such file or directory\n");
+            exitStatus = 2;
+            return -1;
+        }
+
+        if (S_ISDIR(dir_stat.st_mode)) {
+            if (rmDir(entryPath) != 0) {
+                closedir(dir);
+                return -1;
+            }
+        } else {
+            if (remove(entryPath) != 0) {
+                closedir(dir);
+                return -1;
+            }
+        }
+    }
+    closedir(dir);
+
+    if (remove(dirPath) != 0) return -1;
+    return 0;
 }
 
 void executeDirrm(void) {
+    if (strcmp(tokens[1], ".") == 0 ||
+        strcmp(tokens[1], "..") == 0) {
+        printf("dirrm: Invalid argument\n");
+        exitStatus = 22;
+        return;
+    }
+    if (rmDir(tokens[1]) != 0) {
+        return;
+    }
+    exitStatus = 0;
 }
 
 void executeDirlsPath(void) {
+    DIR *d;
+    struct dirent *e;
+    d = opendir(tokens[1]);
+    if (d) {
+        while ((e = readdir(d)) != NULL) {
+            printf("%s  ", e->d_name);
+        }
+    }
+    closedir(d);
+    printf("\n");
+    exitStatus = 0;
 }
 
 void executeDirlsCurr(void) {
+    DIR *d;
+    struct dirent *e;
+    d = opendir(".");
+    if (d) {
+        while ((e = readdir(d)) != NULL) {
+            printf("%s  ", e->d_name);
+        }
+    }
+    closedir(d);
+    printf("\n");
+    exitStatus = 0;
 }
 
 void executeCommand(CommandType type) {
