@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #define MAX_TOKENS 30
@@ -24,6 +26,7 @@ typedef enum {
     OUTPUT_STATUS,
     EXIT_WITH_NEW_STATUS,
     EXIT_WITH_PREV_STATUS,
+
     PRINT,
     ECHO,
     LEN,
@@ -37,7 +40,8 @@ typedef enum {
     DIRWD_FULL,
     DIRMK,
     DIRRM,
-    DIRLS,
+    DIRLS_PATH,
+    DIRLS_CURR,
 
 } CommandType;
 
@@ -45,6 +49,7 @@ int tokenize(char *line);
 void printTokens(void);
 void printCommand(CommandType type);
 
+CommandType parse(void);
 CommandType parseDebug(void);
 CommandType parsePrompt(void);
 CommandType parseStatus(void);
@@ -62,7 +67,31 @@ CommandType parseDirmk(void);
 CommandType parseDirrm(void);
 CommandType parseDirls(void);
 
-CommandType parse(void);
+typedef CommandType (*ParserFn)(void);
+
+typedef struct {
+    const char *name;
+    ParserFn parse;
+} DispatchTable;
+
+const DispatchTable dispatchTable[] = {
+    {"debug", parseDebug},
+    {"prompt", parsePrompt},
+    {"status", parseStatus},
+    {"exit", parseExit},
+    {"print", parsePrint},
+    {"echo", parseEcho},
+    {"len", parseLen},
+    {"sum", parseSum},
+    {"calc", parseCalc},
+    {"basename", parseBasename},
+    {"dirname", parseDirname},
+    {"dirch", parseDirch},
+    {"dirwd", parseDirwd},
+    {"dirmk", parseDirmk},
+    {"dirrm", parseDirrm},
+    {"dirls", parseDirls},
+};
 
 void executeCommand(CommandType type);
 
@@ -272,29 +301,19 @@ CommandType parseDirrm(void) {
 }
 
 CommandType parseDirls(void) {
-    if (tokenCount == 2) return DIRLS;
+    if (tokenCount == 1) return DIRLS_CURR;
+    else if (tokenCount == 2) return DIRLS_PATH;
     return FALSE_INPUT;
 }
 
 CommandType parse(void) {
     if (tokenCount == 0) return EMPTY;
-    else if (strcmp(tokens[0], "debug") == 0) return parseDebug();
-    else if (strcmp(tokens[0], "prompt") == 0) return parsePrompt();
-    else if (strcmp(tokens[0], "status") == 0) return parseStatus();
-    else if (strcmp(tokens[0], "exit") == 0) return parseExit();
-    else if (strcmp(tokens[0], "print") == 0) return parsePrint();
-    else if (strcmp(tokens[0], "echo") == 0) return parseEcho();
-    else if (strcmp(tokens[0], "len") == 0) return parseLen();
-    else if (strcmp(tokens[0], "sum") == 0) return parseSum();
-    else if (strcmp(tokens[0], "calc") == 0) return parseCalc();
-    else if (strcmp(tokens[0], "basename") == 0) return parseBasename();
-    else if (strcmp(tokens[0], "dirname") == 0) return parseDirname();
-    else if (strcmp(tokens[0], "dirch") == 0) return parseDirch();
-    else if (strcmp(tokens[0], "dirwd") == 0) return parseDirwd();
-    else if (strcmp(tokens[0], "dirmk") == 0) return parseDirmk();
-    else if (strcmp(tokens[0], "dirrm") == 0) return parseDirrm();
-    else if (strcmp(tokens[0], "dirls") == 0) return parseDirls();
-
+    
+    for (size_t i = 0; i < sizeof(dispatchTable) / sizeof(dispatchTable[0]); i++) {
+        if (strcmp(tokens[0], dispatchTable[i].name) == 0) {
+            return dispatchTable[i].parse();
+        }
+    }
 
     bool inputRedirect = false;
     char *inputRedirect_arg;
@@ -322,164 +341,257 @@ CommandType parse(void) {
     return UNKNOWN_COMMAND;
 }
 
+void executeOutputDebug(void) {
+    printf("%i\n", debug);
+    exitStatus = 0;
+}
+
+void executeSetDebug(void) {
+    debug = atoi(tokens[1]);
+    exitStatus = 0;
+}
+
+void executeOutputPrompt(void) {
+    printf("%s\n", prompt);
+    exitStatus = 0;
+}
+
+void executeSetPrompt(void) {
+    strcpy(prompt, tokens[1]);
+    exitStatus = 0;
+}
+
+void executeOutputStatus(void) {
+    printf("%i\n", exitStatus);
+}
+
+void executeExitWithNewStatus(void) {
+    exit(atoi(tokens[1]));
+}
+
+void executeExitWithPrevStatus(void) {
+    exit(exitStatus);
+}
+
+void executePrint(void) {
+    for (int i = 1; i < tokenCount; i++) {
+        printf("%s", tokens[i]);
+        if (i != tokenCount - 1) printf(" ");
+    }
+}
+
+void executeEcho(void) {
+    for (int i = 1; i < tokenCount; i++) {
+        printf("%s", tokens[i]);
+        if (i != tokenCount - 1) printf(" ");
+    }
+    printf("\n");
+}
+
+void executeLen(void) {
+    int length = 0;
+    for (int i = 1; i < tokenCount; i++) {
+        length += strlen(tokens[i]);
+    }
+    printf("%i\n", length);
+}
+
+void executeSum(void) {
+    int sum = 0;
+    for (int i = 1; i < tokenCount; i++) {
+        sum += atoi(tokens[i]);
+    }
+    printf("%i\n", sum);
+}
+
+void executeCalc(void) {
+    int a = atoi(tokens[1]);
+    char *op = tokens[2];
+    int b = atoi(tokens[3]);
+
+    int answer = 0;
+    if (strcmp(op, "+") == 0) {
+        answer = a + b;
+    } else if (strcmp(op, "-") == 0) {
+        answer = a - b;
+    } else if (strcmp(op, "*") == 0) {
+        answer = a * b;
+    } else if (strcmp(op, "/") == 0) {
+        answer = a / b;
+    } else if (strcmp(op, "%") == 0) {
+        answer = a % b;
+    } else {
+        printf("Error: not valid operator in builtin command 'calc' %s\n", op);
+        exit(1);
+    }
+    printf("%i\n", answer);
+}
+
+void executeBasename(void) {
+    char *last = tokens[1];
+    for (int i = 0; i < strlen(tokens[1]) - 1; i++) {
+        if (tokens[1][i] == '/' && i != strlen(tokens[1]) - 2) {
+            last = &tokens[1][i + 1];
+        }
+    }
+    printf("%s\n", last);
+}
+
+void executeDirname(void) {
+    char beforeLast[1024];
+    strcpy(beforeLast, tokens[1]);
+
+    int foundSlash = 0;
+    for (int i = strlen(tokens[1]) - 2; i >= 0; i--) {
+        if (tokens[1][i] == '/') {
+            foundSlash = 1;
+            beforeLast[i] = '\0';
+            break;
+        }
+    }
+    if (!foundSlash) {
+        printf("Error: no '/' found in builtin DIRNAME command\n");
+        exit(1);
+    } else {
+        printf("%s\n", beforeLast);
+    }
+}
+
+void executeDirchPath(void) {
+    if (chdir(tokens[1]) != 0) {
+        printf("dirch: No such file or directory\n");
+        exitStatus = 2;
+    }
+}
+
+void executeDirchRoot(void) {
+    if (chdir("/") != 0) {
+        printf("Error: directory not found: %s\n", tokens[2]);
+        exitStatus = 2;
+    }
+}
+
+void executeDirwdBase(void) {
+    char cwd[1024];
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        printf("Error: current working directory not found\n");
+        exitStatus = 2;
+        return;
+    }
+
+    char *last = cwd;
+    for (int i = 0; i < strlen(cwd) - 1; i++) {
+        if (cwd[i] == '/' && i != strlen(cwd) - 2) {
+            last = &cwd[i + 1];
+        }
+    }
+    printf("%s\n", last);
+}
+
+void executeDirwdFull(void) {
+    char cwd[1024];
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        printf("Error: current working directory not found\n");
+        exitStatus = 2;
+        return;
+    }
+    printf("%s\n", cwd);
+}
+
+void executeDirmk(void) {
+    if (stat(tokens[1], NULL) == -1) {
+        if (mkdir(tokens[1], 0700) == -1) {
+            printf("Error: while creating directory %s\n", tokens[1]);
+            exitStatus = 2;
+        }
+    } else {
+        printf("Error: while creating directory: directory already exists %s\n", tokens[1]);
+        exitStatus = 2;
+    }
+}
+
+void executeDirrm(void) {
+}
+
+void executeDirlsPath(void) {
+}
+
+void executeDirlsCurr(void) {
+}
+
 void executeCommand(CommandType type) {
     switch (type) {
     case EMPTY:
         break;
-    case UNKNOWN_COMMAND:
-        exitStatus = 1;
-        break;
-    case FALSE_INPUT:
+    case UNKNOWN_COMMAND || FALSE_INPUT:
         exitStatus = 1;
         break;
     case OUTPUT_DEBUG:
-        printf("%i\n", debug);
-        exitStatus = 0;
+        executeOutputDebug();
         break;
     case SET_DEBUG:
-        debug = atoi(tokens[1]);
-        exitStatus = 0;
+        executeSetDebug();
         break;
     case OUTPUT_PROMPT:
-        printf("%s\n", prompt);
-        exitStatus = 0;
+        executeOutputPrompt();
         break;
     case SET_PROMPT:
-        strcpy(prompt, tokens[1]);
-        exitStatus = 0;
+        executeSetPrompt();
         break;
     case OUTPUT_STATUS:
-        printf("%i\n", exitStatus);
+        executeOutputStatus();
         break;
     case EXIT_WITH_NEW_STATUS:
-        exit(atoi(tokens[1]));
+        executeExitWithNewStatus();
         break;
     case EXIT_WITH_PREV_STATUS:
-        exit(exitStatus);
+        executeExitWithPrevStatus();
         break;
     case PRINT:
-        for (int i = 1; i < tokenCount; i++) {
-            printf("%s", tokens[i]);
-            if (i != tokenCount - 1) printf(" ");
-        }
+        executePrint();
         break;
     case ECHO:
-        for (int i = 1; i < tokenCount; i++) {
-            printf("%s", tokens[i]);
-            if (i != tokenCount - 1) printf(" ");
-        }
-        printf("\n");
+        executeEcho();
         break;
-    case LEN: {
-        int length = 0;
-        for (int i = 1; i < tokenCount; i++) {
-            length += strlen(tokens[i]);
-        }
-        printf("%i\n", length);
-    } break;
-    case SUM: {
-        int sum = 0;
-        for (int i = 1; i < tokenCount; i++) {
-            sum += atoi(tokens[i]);
-        }
-        printf("%i\n", sum);
-    } break;
-    case CALC: {
-        int a = atoi(tokens[1]);
-        char *op = tokens[2];
-        int b = atoi(tokens[3]);
-
-        int answer = 0;
-        if (strcmp(op, "+") == 0) {
-            answer = a + b;
-        } else if (strcmp(op, "-") == 0) {
-            answer = a - b;
-        } else if (strcmp(op, "*") == 0) {
-            answer = a * b;
-        } else if (strcmp(op, "/") == 0) {
-            answer = a / b;
-        } else if (strcmp(op, "%") == 0) {
-            answer = a % b;
-        } else {
-            printf("Error: not valid operator in builtin command 'calc' %s\n", op);
-            exit(1);
-        }
-        printf("%i\n", answer);
-    } break;
-    case BASENAME: {
-        char *last = tokens[1];
-        for (int i = 0; i < strlen(tokens[1]) - 1; i++) {
-            if (tokens[1][i] == '/' && i != strlen(tokens[1]) - 2) {
-                last = &tokens[1][i + 1];
-            }
-        }
-        printf("%s\n", last);
-    } break;
-    case DIRNAME: {
-        char beforeLast[1024];
-        strcpy(beforeLast, tokens[1]);
-
-        int foundSlash = 0;
-        for (int i = strlen(tokens[1]) - 2; i >= 0; i--) {
-            if (tokens[1][i] == '/') {
-                foundSlash = 1;
-                beforeLast[i] = '\0';
-                break;
-            }
-        }
-        if (!foundSlash) {
-            printf("Error: no '/' found in builtin DIRNAME command\n");
-            exit(1);
-        } else {
-            printf("%s\n", beforeLast);
-        }
-    } break;
-    case DIRCH_PATH: {
-        if (chdir(tokens[1]) != 0) {
-            printf("dirch: No such file or directory\n");
-            exitStatus = 2;
-            break;
-        }
-    } break;
-    case DIRCH_ROOT: {
-        if (chdir("/") != 0) {
-            printf("Error: directory not found: %s\n", tokens[2]);
-            exitStatus = 2;
-            break;
-        }
-    } break;
-    case DIRWD_BASE: {
-        char cwd[1024];
-        if (getcwd(cwd, sizeof(cwd)) == NULL) {
-            printf("Error: current working directory not found\n");
-            exitStatus = 2;
-            break;
-        }
-
-        char *last = cwd;
-        for (int i = 0; i < strlen(cwd) - 1; i++) {
-            if (cwd[i] == '/' && i != strlen(cwd) - 2) {
-                last = &cwd[i + 1];
-            }
-        }
-        printf("%s\n", last);
-
-    } break;
-    case DIRWD_FULL: {
-        char cwd[1024];
-        if (getcwd(cwd, sizeof(cwd)) == NULL) {
-            printf("Error: current working directory not found\n");
-            exitStatus = 2;
-            break;
-        }
-        printf("%s\n", cwd);
-    } break;
-    case DIRMK: {
-    } break;
-    case DIRRM: {
-    } break;
-    case DIRLS: {
-    } break;
+    case LEN:
+        executeLen();
+        break;
+    case SUM:
+        executeSum();
+        break;
+    case CALC:
+        executeCalc();
+        break;
+    case BASENAME:
+        executeBasename();
+        break;
+    case DIRNAME:
+        executeDirname();
+        break;
+    case DIRCH_PATH:
+        executeDirchPath();
+        break;
+    case DIRCH_ROOT:
+        executeDirchRoot();
+        break;
+    case DIRWD_BASE:
+        executeDirwdBase();
+        break;
+    case DIRWD_FULL:
+        executeDirwdFull();
+        break;
+    case DIRMK:
+        executeDirmk();
+        break;
+    case DIRRM:
+        executeDirrm();
+        break;
+    case DIRLS_PATH:
+        executeDirlsPath();
+        break;
+    case DIRLS_CURR:
+        executeDirlsCurr();
+        break;
     default:
         fprintf(stderr, "Error while parsing command\n");
         exit(1);
