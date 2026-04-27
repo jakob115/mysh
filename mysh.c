@@ -1,4 +1,5 @@
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -44,6 +45,17 @@ typedef enum {
     DIRRM,
     DIRLS_PATH,
     DIRLS_CURR,
+    RENAME,
+    UNLINK,
+    REMOVE,
+    LINKHARD,
+    LINKSOFT,
+    LINKREAD,
+    LINKLIST,
+    CPCAT_FILE_FILE,
+    CPCAT_FILE_STDOUT,
+    CPCAT_STDIN_FILE,
+    CPCAT_STDIN_STDOUT,
 
 } CommandType;
 
@@ -68,6 +80,14 @@ CommandType parseDirwd(void);
 CommandType parseDirmk(void);
 CommandType parseDirrm(void);
 CommandType parseDirls(void);
+CommandType parseRename(void);
+CommandType parseUnlink(void);
+CommandType parseRemove(void);
+CommandType parseLinkhard(void);
+CommandType parseLinksoft(void);
+CommandType parseLinkread(void);
+CommandType parseLinklist(void);
+CommandType parseCpcat(void);
 
 typedef CommandType (*ParserFn)(void);
 
@@ -93,9 +113,46 @@ const DispatchTable dispatchTable[] = {
     {"dirmk",    parseDirmk   },
     {"dirrm",    parseDirrm   },
     {"dirls",    parseDirls   },
+    {"rename",   parseRename  },
+    {"unlink",   parseUnlink  },
+    {"remove",   parseRemove  },
+    {"linkhard", parseLinkhard},
+    {"linksoft", parseLinksoft},
+    {"linkread", parseLinkread},
+    {"linklist", parseLinklist},
+    {"cpcat",    parseCpcat   },
 };
 
 void executeCommand(CommandType type);
+
+void execute(void);
+void executeDebug(void);
+void executePrompt(void);
+void executeStatus(void);
+void executeExit(void);
+void executePrint(void);
+void executeEcho(void);
+void executeLen(void);
+void executeSum(void);
+void executeCalc(void);
+void executeBasename(void);
+void executeDirname(void);
+void executeDirch(void);
+void executeDirwd(void);
+void executeDirmk(void);
+void executeDirrm(void);
+void executeDirls(void);
+void executeRename(void);
+void executeUnlink(void);
+void executeRemove(void);
+void executeLinkhard(void);
+void executeLinksoft(void);
+void executeLinkread(void);
+void executeLinklist(void);
+void executeCpcat_f2f(void);
+void executeCpcat_f2o(void);
+void executeCpcat_i2f(void);
+void executeCpcat_i2o(void);
 
 int main(void) {
 
@@ -306,6 +363,55 @@ CommandType parseDirls(void) {
     if (tokenCount == 1) return DIRLS_CURR;
     else if (tokenCount == 2) return DIRLS_PATH;
     return FALSE_INPUT;
+}
+
+CommandType parseRename(void) {
+    if (tokenCount == 3) return RENAME;
+    return FALSE_INPUT;
+}
+
+CommandType parseUnlink(void) {
+    if (tokenCount == 2) return UNLINK;
+    return FALSE_INPUT;
+}
+
+CommandType parseRemove(void) {
+    if (tokenCount == 2) return REMOVE;
+    return FALSE_INPUT;
+}
+
+CommandType parseLinkhard(void) {
+    if (tokenCount == 3) return LINKHARD;
+    return FALSE_INPUT;
+}
+
+CommandType parseLinksoft(void) {
+    if (tokenCount == 3) return LINKSOFT;
+    return FALSE_INPUT;
+}
+
+CommandType parseLinkread(void) {
+    if (tokenCount == 2) return LINKREAD;
+    return FALSE_INPUT;
+}
+
+CommandType parseLinklist(void) {
+    if (tokenCount == 2) return LINKLIST;
+    return FALSE_INPUT;
+}
+
+CommandType parseCpcat(void) {
+    if (tokenCount == 3) {
+        if (strcmp(tokens[1], "-") == 0) { // cpcat - file.out
+            return CPCAT_STDIN_FILE;
+        } else {
+            return CPCAT_FILE_FILE;
+        }
+    } else if (tokenCount == 2) {
+        return CPCAT_FILE_STDOUT;
+    } else if (tokenCount == 1) {
+        return CPCAT_STDIN_STDOUT;
+    } else return FALSE_INPUT;
 }
 
 CommandType parse(void) {
@@ -584,10 +690,14 @@ void executeDirlsPath(void) {
     DIR *d;
     struct dirent *e;
     d = opendir(tokens[1]);
-    if (d) {
-        while ((e = readdir(d)) != NULL) {
-            printf("%s  ", e->d_name);
-        }
+    if (d == NULL) {
+        printf("dirls: error while reading directory\n");
+        exitStatus = 1;
+        return;
+    }
+
+    while ((e = readdir(d)) != NULL) {
+        printf("%s  ", e->d_name);
     }
     closedir(d);
     printf("\n");
@@ -598,13 +708,235 @@ void executeDirlsCurr(void) {
     DIR *d;
     struct dirent *e;
     d = opendir(".");
-    if (d) {
-        while ((e = readdir(d)) != NULL) {
-            printf("%s  ", e->d_name);
-        }
+    if (d == NULL) {
+        printf("dirls: error while reading current directory\n");
+        exitStatus = 1;
+        return;
+    }
+
+    while ((e = readdir(d)) != NULL) {
+        printf("%s  ", e->d_name);
     }
     closedir(d);
     printf("\n");
+    exitStatus = 0;
+}
+
+void executeRename(void) {
+    if (rename(tokens[1], tokens[2]) != 0) {
+        printf("rename: error while renaming file\n");
+        exitStatus = 1;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeUnlink(void) {
+    if (unlink(tokens[1]) != 0) {
+        printf("unlink: error while unlinking file\n");
+        exitStatus = 1;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeRemove(void) {
+    if (remove(tokens[1]) != 0) {
+        printf("remove: error while removing file\n");
+        exitStatus = 1;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeLinkhard(void) {
+    if (link(tokens[1], tokens[2]) != 0) {
+        printf("linkhard: error while creating a hard link\n");
+        exitStatus = 1;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeLinksoft(void) {
+    if (symlink(tokens[1], tokens[2]) != 0) {
+        printf("linksoft: error while creating a symbolic link\n");
+        exitStatus = 1;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeLinkread(void) {
+    char buf[1024];
+    int len = readlink(tokens[1], buf, sizeof(buf) - 1);
+
+    if (len == -1) {
+        printf("linkread: error while reading symbolic link\n");
+        exitStatus = 1;
+        return;
+    }
+
+    buf[len] = '\0';
+    printf("%s\n", buf);
+    exitStatus = 0;
+}
+
+void executeLinklist(void) {
+    DIR *dir = opendir(".");
+    struct dirent *entry;
+    if (dir == NULL) {
+        printf("linklist: Cannot access current directory\n");
+        exitStatus = 1;
+        return;
+    }
+
+    struct stat base_stat;
+    if (stat(tokens[1], &base_stat) != 0) {
+        printf("hardlink: Error during 'stat' of base file\n");
+        exitStatus = 1;
+        return;
+    }
+
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 ||
+            strcmp(entry->d_name, "..") == 0) continue;
+
+
+        struct stat entry_stat;
+        if (stat(entry->d_name, &entry_stat) != 0) {
+            closedir(dir);
+            printf("hardlink: Error during 'stat' of %s\n", entry->d_name);
+            exitStatus = 1;
+            return;
+        }
+
+        if (entry_stat.st_dev == base_stat.st_dev &&
+            entry_stat.st_ino == base_stat.st_ino) {
+            printf("%s  ", entry->d_name);
+        }
+    }
+    printf("\n");
+
+    if (closedir(dir) == -1) {
+        printf("linklist: error while closing '.' directory\n");
+        exitStatus = 1;
+        return;
+    }
+
+    exitStatus = 0;
+}
+
+int copyStream(FILE *fin, FILE *fout) {
+    char *buf = NULL;
+    size_t len = 0;
+    while (getline(&buf, &len, fin) != -1) {
+        if (fputs(buf, fout) == EOF) {
+            printf("cpcat: Error while writing output file\n");
+            free(buf);
+            return -1;
+        }
+    }
+    if (ferror(fin)) {
+        printf("cpcat: Error while reading input file\n");
+        free(buf);
+        return -1;
+    }
+
+    free(buf);
+    return 0;
+}
+
+void executeCpcat_f2f(void) { // cpcat file.in file.out
+    FILE *fin = fopen(tokens[1], "r");
+    if (fin == NULL) {
+        printf("cpcat: No such file or directory\n");
+        exitStatus = 2;
+        return;
+    }
+    FILE *fout = fopen(tokens[2], "w");
+    if (fout == NULL) {
+        printf("cpcat: No such file or directory\n");
+        fclose(fin);
+        exitStatus = 2;
+        return;
+    }
+
+    if (copyStream(fin, fout) != 0) {
+        printf("cpcat: Error while copying file\n");
+        fclose(fin);
+        fclose(fout);
+        exitStatus = 1;
+        return;
+    }
+
+    if (fclose(fin) != 0) {
+        printf("cpcat: No such file or directory\n");
+        fclose(fout);
+        exitStatus = 2;
+        return;
+    }
+    if (fclose(fout) != 0) {
+        printf("cpcat: No such file or directory\n");
+        exitStatus = 2;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeCpcat_f2o(void) { // cpcat file.in
+    FILE *fin = fopen(tokens[1], "r");
+    if (fin == NULL) {
+        printf("cpcat: No such file or directory\n");
+        exitStatus = 2;
+        return;
+    }
+
+    if (copyStream(fin, stdout) != 0) {
+        printf("cpcat: Error while copying file\n");
+        fclose(fin);
+        exitStatus = 1;
+        return;
+    }
+
+    if (fclose(fin) != 0) {
+        printf("cpcat: No such file or directory\n");
+        exitStatus = 2;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeCpcat_i2f(void) { // cpcat - file.out
+    FILE *fout = fopen(tokens[2], "w");
+    if (fout == NULL) {
+        printf("cpcat: No such file or directory\n");
+        exitStatus = 2;
+        return;
+    }
+
+    if (copyStream(stdin, fout) != 0) {
+        printf("cpcat: Error while copying file\n");
+        fclose(fout);
+        exitStatus = 1;
+        return;
+    }
+  
+    if (fclose(fout) != 0) {
+        printf("cpcat: No such file or directory\n");
+        exitStatus = 2;
+        return;
+    }
+    exitStatus = 0;
+}
+
+void executeCpcat_i2o(void) {
+    if (copyStream(stdin, stdout) != 0) {
+        printf("cpcat: Error while copying file\n");
+        exitStatus = 1;
+        return;
+    }
+ 
     exitStatus = 0;
 }
 
@@ -681,8 +1013,41 @@ void executeCommand(CommandType type) {
     case DIRLS_CURR:
         executeDirlsCurr();
         break;
+    case RENAME:
+        executeRename();
+        break;
+    case UNLINK:
+        executeUnlink();
+        break;
+    case REMOVE:
+        executeRemove();
+        break;
+    case LINKHARD:
+        executeLinkhard();
+        break;
+    case LINKSOFT:
+        executeLinksoft();
+        break;
+    case LINKREAD:
+        executeLinkread();
+        break;
+    case LINKLIST:
+        executeLinklist();
+        break;
+    case CPCAT_FILE_FILE:
+        executeCpcat_f2f();
+        break;
+    case CPCAT_FILE_STDOUT:
+        executeCpcat_f2o();
+        break;
+    case CPCAT_STDIN_FILE:
+        executeCpcat_i2f();
+        break;
+    case CPCAT_STDIN_STDOUT:
+        executeCpcat_i2o();
+        break;
     default:
-        fprintf(stderr, "Error while parsing command\n");
+        printf("Error while parsing command\n");
         exit(1);
     }
 }
