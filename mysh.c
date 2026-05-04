@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #define MAX_TOKENS 30
@@ -57,6 +58,14 @@ typedef enum {
     CPCAT_STDIN_FILE,
     CPCAT_STDIN_STDOUT,
 
+    PID,
+    PPID,
+    UID,
+    EUID,
+    GID,
+    EGID,
+    SYSINFO,
+
 } CommandType;
 
 int tokenize(char *line);
@@ -88,6 +97,13 @@ CommandType parseLinksoft(void);
 CommandType parseLinkread(void);
 CommandType parseLinklist(void);
 CommandType parseCpcat(void);
+CommandType parsePid(void);
+CommandType parsePpid(void);
+CommandType parseUid(void);
+CommandType parseEuid(void);
+CommandType parseGid(void);
+CommandType parseEgid(void);
+CommandType parseSysinfo(void);
 
 typedef CommandType (*ParserFn)(void);
 
@@ -121,6 +137,13 @@ const DispatchTable dispatchTable[] = {
     {"linkread", parseLinkread},
     {"linklist", parseLinklist},
     {"cpcat",    parseCpcat   },
+    {"pid",      parsePid     },
+    {"ppid",     parsePpid    },
+    {"uid",      parseUid     },
+    {"euid",     parseEuid    },
+    {"gid",      parseGid     },
+    {"egid",     parseEgid    },
+    {"sysinfo",  parseSysinfo },
 };
 
 void executeCommand(CommandType type);
@@ -153,6 +176,13 @@ void executeCpcat_f2f(void);
 void executeCpcat_f2o(void);
 void executeCpcat_i2f(void);
 void executeCpcat_i2o(void);
+void executePid(void);
+void executePpid(void);
+void executeUid(void);
+void executeEuid(void);
+void executeGid(void);
+void executeEgid(void);
+void executeSysinfo(void);
 
 int main(void) {
 
@@ -413,6 +443,42 @@ CommandType parseCpcat(void) {
         return CPCAT_STDIN_STDOUT;
     } else return FALSE_INPUT;
 }
+
+CommandType parsePid(void) {
+    if (tokenCount == 1) return PID;
+    else return FALSE_INPUT;
+}
+
+CommandType parsePpid(void) {
+    if (tokenCount == 1) return PPID;
+    else return FALSE_INPUT;
+}
+
+CommandType parseUid(void) {
+    if (tokenCount == 1) return UID;
+    else return FALSE_INPUT;
+}
+
+CommandType parseEuid(void) {
+    if (tokenCount == 1) return EUID;
+    else return FALSE_INPUT;
+}
+
+CommandType parseGid(void) {
+    if (tokenCount == 1) return GID;
+    else return FALSE_INPUT;
+}
+
+CommandType parseEgid(void) {
+    if (tokenCount == 1) return EGID;
+    else return FALSE_INPUT;
+}
+
+CommandType parseSysinfo(void) {
+    if (tokenCount == 1) return SYSINFO;
+    else return FALSE_INPUT;
+}
+
 
 CommandType parse(void) {
     if (tokenCount == 0) return EMPTY;
@@ -921,7 +987,7 @@ void executeCpcat_i2f(void) { // cpcat - file.out
         exitStatus = 1;
         return;
     }
-  
+
     if (fclose(fout) != 0) {
         printf("cpcat: No such file or directory\n");
         exitStatus = 2;
@@ -936,9 +1002,69 @@ void executeCpcat_i2o(void) {
         exitStatus = 1;
         return;
     }
- 
+
     exitStatus = 0;
 }
+
+void executePid(void) {
+    pid_t pid = getpid();
+    printf("%ld\n", (long)pid);
+    
+    exitStatus = 0;
+}
+
+void executePpid(void) {
+    pid_t ppid = getppid();
+    printf("%ld\n", (long)ppid);
+
+    exitStatus = 0;
+}
+
+void executeUid(void) {
+    uid_t uid = getuid();
+    printf("%ld\n", (long)uid);
+
+    exitStatus = 0;
+}
+
+void executeEuid(void) {
+    uid_t euid = geteuid();
+    printf("%ld\n", (long)euid);
+
+    exitStatus = 0;
+}
+
+void executeGid(void) {
+    gid_t gid = getgid();
+    printf("%ld\n", (long)gid);
+
+    exitStatus = 0;
+}
+
+void executeEgid(void) {
+    gid_t egid = getegid();
+    printf("%ld\n", (long)egid);
+
+    exitStatus = 0;
+}
+
+void executeSysinfo(void) {
+    struct utsname desc;
+    if (uname(&desc) != 0) {
+        printf("sysinfo: error when callind 'uname'\n");
+        exitStatus = 1;
+        return;
+    }
+
+    printf("Sysname: %s\n", desc.sysname);
+    printf("Nodename: %s\n", desc.nodename);
+    printf("Release: %s\n", desc.release);
+    printf("Version: %s\n", desc.version);
+    printf("Machine: %s\n", desc.machine);
+
+    exitStatus = 0;
+}
+
 
 void executeCommand(CommandType type) {
     switch (type) {
@@ -1045,6 +1171,27 @@ void executeCommand(CommandType type) {
         break;
     case CPCAT_STDIN_STDOUT:
         executeCpcat_i2o();
+        break;
+    case PID:
+        executePid();
+        break;
+    case PPID:
+        executePpid();
+        break;
+    case UID:
+        executeUid();
+        break;
+    case EUID:
+        executeEuid();
+        break;
+    case GID:
+        executeGid();
+        break;
+    case EGID:
+        executeEgid();
+        break;
+    case SYSINFO:
+        executeSysinfo();
         break;
     default:
         printf("Error while parsing command\n");
