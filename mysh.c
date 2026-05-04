@@ -17,6 +17,7 @@ int tokenCount = 0;
 int debug = 0;
 char prompt[9] = "mysh";
 int exitStatus = 0;
+char procPath[1024] = "/proc";
 
 typedef enum {
     EMPTY,
@@ -65,6 +66,10 @@ typedef enum {
     GID,
     EGID,
     SYSINFO,
+    PROC_PATH,
+    PROC_BASE,
+    PIDS,
+    PINFO,
 
 } CommandType;
 
@@ -104,6 +109,9 @@ CommandType parseEuid(void);
 CommandType parseGid(void);
 CommandType parseEgid(void);
 CommandType parseSysinfo(void);
+CommandType parseProc(void);
+CommandType parsePids(void);
+CommandType parsePinfo(void);
 
 typedef CommandType (*ParserFn)(void);
 
@@ -144,6 +152,9 @@ const DispatchTable dispatchTable[] = {
     {"gid",      parseGid     },
     {"egid",     parseEgid    },
     {"sysinfo",  parseSysinfo },
+    {"proc",     parseProc    },
+    {"pids",     parsePids    },
+    {"pinfo",    parsePinfo   },
 };
 
 void executeCommand(CommandType type);
@@ -183,6 +194,10 @@ void executeEuid(void);
 void executeGid(void);
 void executeEgid(void);
 void executeSysinfo(void);
+void executeProcPath(void);
+void executeProcBase(void);
+void executePids(void);
+void executePinfo(void);
 
 int main(void) {
 
@@ -477,6 +492,22 @@ CommandType parseEgid(void) {
 CommandType parseSysinfo(void) {
     if (tokenCount == 1) return SYSINFO;
     else return FALSE_INPUT;
+}
+
+CommandType parseProc(void) {
+    if (tokenCount == 1) return PROC_BASE;
+    else if (tokenCount == 2) return PROC_PATH;
+    return FALSE_INPUT;
+}
+
+CommandType parsePids(void) {
+    if (tokenCount == 1) return PIDS;
+    return FALSE_INPUT;
+}
+
+CommandType parsePinfo(void) {
+    if (tokenCount == 1) return PINFO;
+    return FALSE_INPUT;
 }
 
 
@@ -1009,7 +1040,7 @@ void executeCpcat_i2o(void) {
 void executePid(void) {
     pid_t pid = getpid();
     printf("%ld\n", (long)pid);
-    
+
     exitStatus = 0;
 }
 
@@ -1062,6 +1093,182 @@ void executeSysinfo(void) {
     printf("Version: %s\n", desc.version);
     printf("Machine: %s\n", desc.machine);
 
+    exitStatus = 0;
+}
+
+void executeProcPath(void) {
+    char *path = tokens[1];
+
+    if (access(path, F_OK | R_OK) != 0) {
+        // printf("proc: error with 'access' command\n");
+        exitStatus = 1;
+        return;
+    }
+
+    strncpy(procPath, path, sizeof(procPath) - 1);
+    procPath[sizeof(procPath) - 1] = '\0';
+
+    exitStatus = 0;
+}
+
+void executeProcBase(void) {
+    printf("%s\n", procPath);
+    exitStatus = 0;
+}
+
+int isPID(char *e) {
+    if (e == NULL || e[0] == '\0') {
+        return 0;
+    }
+
+    for (int i = 0; i < strlen(e); i++) {
+        if (e[i] == '\0') break;
+        if (e[i] > '9' || e[i] < '0') return 0;
+    }
+
+    return 1;
+}
+
+int comparePIDs(const void *a, const void *b) {
+    int pidA = *(const int *)a;
+    int pidB = *(const int *)b;
+
+    if (pidA < pidB) return -1;
+    if (pidA > pidB) return 1;
+    return 0;
+}
+
+void executePids(void) {
+    DIR *procDir = opendir(procPath);
+
+    if (procDir == NULL) {
+        printf("pids: error while opening procPath directory\n");
+        exitStatus = 1;
+        return;
+    }
+
+    int pids[2048];
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(procDir)) != NULL) {
+        if (isPID(entry->d_name)) {
+            if (count >= 2048) {
+                printf("pids: too many processes\n");
+                exitStatus = 1;
+                return;
+            }
+            pids[count] = atoi(entry->d_name);
+            count++;
+        }
+    }
+
+    qsort(pids, count, sizeof(int), comparePIDs);
+
+    for (int i = 0; i < count; i++) {
+        printf("%d\n", pids[i]);
+    }
+
+    closedir(procDir);
+    exitStatus = 0;
+}
+
+typedef struct {
+    int pid;
+    int ppid;
+    char state;
+    char name[256];
+} ProcessInfo;
+
+int compareProcessInfo(const void *a, const void *b) {
+    const ProcessInfo *processA = (const ProcessInfo *)a;
+    const ProcessInfo *processB = (const ProcessInfo *)b;
+
+    if (processA->pid < processB->pid) return -1;
+    if (processA->pid > processB->pid) return 1;
+    return 0;
+}
+
+int getProcessInfo(char *pidName, ProcessInfo *process) {
+    char statPath[1024];
+
+    if (snprintf(statPath, sizeof(statPath), "%s/%s/stat", procPath, pidName) < 0) {
+        return 0;
+    }
+
+    FILE *statFile = fopen(statPath, "r");
+    if (statFile == NULL) {
+        return 0;
+    }
+
+    char line[1024];
+    if (fgets(line, sizeof(line), statFile) == NULL) {
+        fclose(statFile);
+        return 0;
+    }
+
+    fclose(statFile);
+
+    int pidI = 0;
+    int nameI = 0;
+    int stateI = 0;
+    int ppidI = 0;
+    for (int i = 0; i < 1024; i++) {
+        if (line[i] == '(') {
+            line[i] = '\0';
+            nameI = i + 1;
+        }
+        if (line[i] == ')') {
+            line[i] = '\0';
+            stateI = i + 2;
+            line[stateI + 1] = '\0';
+            ppidI = stateI + 2;
+            break;
+        }
+    }
+
+    process->pid = atoi(line);
+    strcpy(process->name, &line[nameI]);
+    process->state = line[stateI];
+    process->ppid = atoi(&line[ppidI]);
+    
+    return 1;
+}
+
+void executePinfo(void) {
+    DIR *procDir = opendir(procPath);
+    if (procDir == NULL) {
+        printf("pinfo: error while opening procPath directory\n");
+        exitStatus = 1;
+        return;
+    }
+
+    ProcessInfo processes[2048];
+    int processCount = 0;
+
+    struct dirent *entry;
+    while ((entry = readdir(procDir)) != NULL) {
+        if (!isPID(entry->d_name)) continue;
+        if (processCount >= 2048) {
+            printf("pinfo: too many processes\n");
+            exitStatus = 1;
+            return;
+        }
+
+        if (getProcessInfo(entry->d_name, &processes[processCount])) processCount++;
+    }
+
+    qsort(processes, processCount, sizeof(ProcessInfo), compareProcessInfo);
+
+    printf("%5s %5s %6s %s\n", "PID", "PPID", "STANJE", "IME");
+    for (int i = 0; i < processCount; i++) {
+        printf("%5d %5d %6c %s\n",
+               processes[i].pid,
+               processes[i].ppid,
+               processes[i].state,
+               processes[i].name);
+    }
+
+    closedir(procDir);
     exitStatus = 0;
 }
 
@@ -1192,6 +1399,18 @@ void executeCommand(CommandType type) {
         break;
     case SYSINFO:
         executeSysinfo();
+        break;
+    case PROC_PATH:
+        executeProcPath();
+        break;
+    case PROC_BASE:
+        executeProcBase();
+        break;
+    case PIDS:
+        executePids();
+        break;
+    case PINFO:
+        executePinfo();
         break;
     default:
         printf("Error while parsing command\n");
