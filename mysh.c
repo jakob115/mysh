@@ -9,24 +9,54 @@
 #include <sys/types.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_TOKENS 30
 char *tokens[MAX_TOKENS + 1];
 int tokenCount = 0;
 
+bool background = false;
+
 int debug = 0;
 char prompt[9] = "mysh";
 int exitStatus = 0;
 char procPath[1024] = "/proc";
 
+#define MAX_CHILDREN 128
+pid_t childPIDs[MAX_CHILDREN];
+int childPIDCount = 0;
+
+void addChildPID(pid_t pid) {
+    if (childPIDCount >= MAX_CHILDREN) {
+        printf("too many child processes\n");
+        exitStatus = 1;
+        return;
+    }
+
+    childPIDs[childPIDCount] = pid;
+    childPIDCount++;
+}
+
+void removeChildPID(pid_t pid) {
+    for (int i = 0; i < childPIDCount; i++) {
+        if (childPIDs[i] == pid) {
+            for (int j = i; j < childPIDCount - 1; j++) {
+                childPIDs[j] = childPIDs[j + 1];
+            }
+            childPIDCount--;
+            return;
+        }
+    }
+}
+
 typedef enum {
     EMPTY,
-    FALSE_INPUT, // not error, change exit status
+    FALSE_INPUT,
 
-    FOREIGN_COMMAND_BACKGROUND,
-    FOREIGN_COMMAND_FOREGROUND,
+    FOREIGN_COMMAND,
 
+    // Builtin Commands
     OUTPUT_DEBUG,
     SET_DEBUG,
     OUTPUT_PROMPT,
@@ -73,6 +103,9 @@ typedef enum {
     PROC_BASE,
     PIDS,
     PINFO,
+    WAITONE_BASE,
+    WAITONE_PID,
+    WAITALL,
 
 } CommandType;
 
@@ -81,7 +114,8 @@ void printTokens(void);
 void printCommand(CommandType type);
 
 CommandType parse(void);
-CommandType parseForeignCommand(void);
+
+// Builtin commands
 CommandType parseDebug(void);
 CommandType parsePrompt(void);
 CommandType parseStatus(void);
@@ -116,6 +150,8 @@ CommandType parseSysinfo(void);
 CommandType parseProc(void);
 CommandType parsePids(void);
 CommandType parsePinfo(void);
+CommandType parseWaitone(void);
+CommandType parseWaitall(void);
 
 typedef CommandType (*ParserFn)(void);
 
@@ -159,13 +195,18 @@ const DispatchTable dispatchTable[] = {
     {"proc",     parseProc    },
     {"pids",     parsePids    },
     {"pinfo",    parsePinfo   },
+    {"waitone",  parseWaitone },
+    {"waitall",  parseWaitall },
 };
 
-void executeCommand(CommandType type);
+void executeCommand(CommandType type, bool background);
 
-void execute(void);
-void executeForeignCommandBackground(void);
-void executeForeignCommandForeground(void);
+void executeBuiltinCommand(CommandType type);
+
+void executeForeignCommandInForeground(void);
+void executeForeignCommandInBackground(void);
+
+// Builtin commands
 void executeDebug(void);
 void executePrompt(void);
 void executeStatus(void);
@@ -204,11 +245,16 @@ void executeProcPath(void);
 void executeProcBase(void);
 void executePids(void);
 void executePinfo(void);
+void executeWaitoneBase(void);
+void executeWaitonePID(void);
+void executeWaitall(void);
 
 int main(void) {
 
     char line[128];
     bool interactive = isatty(STDIN_FILENO);
+
+    srand(time(NULL));
 
     while (true) {
         if (interactive) {
@@ -235,7 +281,10 @@ int main(void) {
 
         if (debug > 0) printCommand(r);
 
-        executeCommand(r);
+        executeCommand(r, background);
+
+        fflush(stdout);
+        fflush(stderr);
     }
 
     return exitStatus;
@@ -313,9 +362,9 @@ void printTokens(void) {
 
 void printCommand(CommandType type) {
     if (tokenCount == 0) return;
-    if (type != FOREIGN_COMMAND_FOREGROUND && type != FOREIGN_COMMAND_BACKGROUND) {
+    if (type != FOREIGN_COMMAND) {
         printf("Executing builtin '%s' in ", tokens[0]);
-        if (strcmp(tokens[tokenCount - 1], "&") == 0) {
+        if (background) {
             printf("background\n");
         } else {
             printf("foreground\n");
@@ -331,15 +380,9 @@ void printCommand(CommandType type) {
     }
 }
 
-CommandType parseUnknownCommand(void) {
-    if (tokenCount > 1 && strcmp(tokens[tokenCount - 1], "&") == 0) return FOREIGN_COMMAND_BACKGROUND;
-    else return FOREIGN_COMMAND_FOREGROUND;
-}
-
 CommandType parseDebug(void) {
     if (tokenCount == 1) return OUTPUT_DEBUG;
     else if (tokenCount == 2) return SET_DEBUG;
-    else if (tokenCount == 3 && strcmp(tokens[2], "&") == 0) return SET_DEBUG;
     return FALSE_INPUT;
 }
 
@@ -511,22 +554,41 @@ CommandType parseSysinfo(void) {
 CommandType parseProc(void) {
     if (tokenCount == 1) return PROC_BASE;
     else if (tokenCount == 2) return PROC_PATH;
-    return FALSE_INPUT;
+    else return FALSE_INPUT;
 }
 
 CommandType parsePids(void) {
     if (tokenCount == 1) return PIDS;
-    return FALSE_INPUT;
+    else return FALSE_INPUT;
 }
 
 CommandType parsePinfo(void) {
     if (tokenCount == 1) return PINFO;
-    return FALSE_INPUT;
+    else return FALSE_INPUT;
 }
 
+CommandType parseWaitone(void) {
+    if (tokenCount == 1) return WAITONE_BASE;
+    else if (tokenCount == 2) return WAITONE_PID;
+    else return FALSE_INPUT;
+}
+
+CommandType parseWaitall(void) {
+    if (tokenCount == 1) return WAITALL;
+    else return FALSE_INPUT;
+}
 
 CommandType parse(void) {
+    background = false;
+
     if (tokenCount == 0) return EMPTY;
+
+    if (strcmp(tokens[tokenCount - 1], "&") == 0) {
+        background = true;
+        tokens[tokenCount - 1] = NULL;
+        tokenCount--;
+        if (tokenCount == 0) return FALSE_INPUT;
+    }
 
     for (size_t i = 0; i < sizeof(dispatchTable) / sizeof(dispatchTable[0]); i++) {
         if (strcmp(tokens[0], dispatchTable[i].name) == 0) {
@@ -550,78 +612,13 @@ CommandType parse(void) {
         }
     }
 
-    if (inputRedirect)
-        printf("Input redirect: '%s'\n", inputRedirect_arg);
-    if (outputRedirect)
-        printf("Output redirect: '%s'\n", outputRedirect_arg);
-    if (strcmp(tokens[tokenCount - 1], "&") == 0)
-        printf("Background: 1\n");
-
-    return parseUnknownCommand();
-}
-
-void executeForeignCommandForeground(void) {
-
-    fflush(stdout);
-    fflush(stderr);
- 
-    pid_t pid = fork();
-    if (pid == -1) {
-        printf("foreign foreground command: fork failed\n");
-        exitStatus = 1;
-        return;
+    if (debug > 0) {
+        if (inputRedirect) printf("Input redirect: '%s'\n", inputRedirect_arg);
+        if (outputRedirect) printf("Output redirect: '%s'\n", outputRedirect_arg);
+        if (background) printf("Background: 1\n");
     }
 
-    if (pid == 0) { // is child
-        execvp(tokens[0], tokens);
-        
-        // does not happen on success
-        printf("exec: No such file or directory\n");
-        fflush(stdout);
-        _exit(127);
-    }
-
-    int status;
-    if (waitpid(pid, &status, 0) == -1) {
-        printf("foreign foreground command: waitpit failed\n");
-        exitStatus = 1;
-        return;
-    }
-
-    if (WIFEXITED(status)) {
-        exitStatus = WEXITSTATUS(status);
-    } else {
-        exitStatus = 1;
-    }
-}
-
-void executeForeignCommandBackground(void) {
-
-    if (tokenCount > 1) {
-        tokens[tokenCount - 1] = NULL;
-        tokenCount--;
-    }
-
-    fflush(stdout);
-    fflush(stderr);
-
-    pid_t pid = fork();
-    if (pid == -1) {
-        printf("foreign background command: fork failed\n");
-        exitStatus = 1;
-        return;
-    }
-
-    if (pid == 0) { // is child
-        execvp(tokens[0], tokens);
-        
-        // does not happen on success
-        printf("exec: No such file or directory\n");
-        fflush(stdout);
-        _exit(127);
-    }
-
-    exitStatus = 0;
+    return FOREIGN_COMMAND;
 }
 
 void executeOutputDebug(void) {
@@ -1350,20 +1347,165 @@ void executePinfo(void) {
     exitStatus = 0;
 }
 
+void executeWaitoneBase(void) {
+    if (childPIDCount <= 0) {
+        exitStatus = 0;
+        return;
+    }
 
-void executeCommand(CommandType type) {
-    switch (type) {
-    case EMPTY:
-        break;
-    case FALSE_INPUT:
+    int randI = rand() % childPIDCount;
+    pid_t pid = childPIDs[randI];
+
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+        printf("waitone: waitpid failed\n");
+        removeChildPID(pid);
         exitStatus = 1;
-        break;
-    case FOREIGN_COMMAND_BACKGROUND:
-        executeForeignCommandBackground();
-        break;
-    case FOREIGN_COMMAND_FOREGROUND:
-        executeForeignCommandForeground();
-        break;
+        return;
+    }
+    removeChildPID(pid);
+
+    if (WIFEXITED(status)) {
+        exitStatus = WEXITSTATUS(status);
+    } else {
+        exitStatus = 1;
+    }
+}
+
+void executeWaitonePID(void) {
+    pid_t pid = atoi(tokens[1]);
+
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+        printf("waitone: waitpid failed\n");
+        removeChildPID(pid);
+        exitStatus = 1;
+        return;
+    }
+    removeChildPID(pid);
+
+    if (WIFEXITED(status)) {
+        exitStatus = WEXITSTATUS(status);
+    } else {
+        exitStatus = 1;
+    }
+}
+
+void executeWaitall(void) {
+    while (childPIDCount > 0) {
+        pid_t pid = childPIDs[0];
+
+        int status;
+        if (waitpid(pid, &status, 0) == -1) {
+            printf("waitall: waitpid failed\n");
+            removeChildPID(pid);
+            exitStatus = 1;
+            return;
+        }
+        removeChildPID(pid);
+    }
+    exitStatus = 0;
+}
+
+void executeForeignCommandInForeground(void) {
+    fflush(stdout);
+    fflush(stderr);
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        printf("foreign foreground command: fork failed\n");
+        exitStatus = 1;
+        return;
+    }
+
+    if (pid == 0) { // is child
+        execvp(tokens[0], tokens);
+
+        // does not happen on success
+        printf("exec: No such file or directory\n");
+        fflush(stdout);
+        _exit(127);
+    }
+
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+        printf("foreign foreground command: waitpit failed\n");
+        exitStatus = 1;
+        return;
+    }
+
+    if (WIFEXITED(status)) {
+        exitStatus = WEXITSTATUS(status);
+    } else {
+        exitStatus = 1;
+    }
+}
+
+void executeForeignCommandInBackground(void) {
+    fflush(stdout);
+    fflush(stderr);
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        printf("foreign background command: fork failed\n");
+        exitStatus = 1;
+        return;
+    }
+
+    if (pid == 0) { // is child
+        execvp(tokens[0], tokens);
+
+        // does not happen on success
+        printf("exec: No such file or directory\n");
+        fflush(stdout);
+        _exit(127);
+    }
+
+    addChildPID(pid);
+    exitStatus = 0;
+}
+
+void executeCommand(CommandType type, bool background) {
+    if (type == EMPTY) {
+        exitStatus = 0;
+        return;
+    } else if (type == FALSE_INPUT) {
+        exitStatus = 1;
+        return;
+    } else if (type == FOREIGN_COMMAND) {
+        if (background) executeForeignCommandInBackground();
+        else executeForeignCommandInForeground();
+        return;
+    }
+
+    // is builtin
+    if (background) {
+        fflush(stdout);
+        fflush(stderr);
+
+        pid_t pid = fork();
+        if (pid == -1) {
+            printf("executing in background: fork failed\n");
+            exitStatus = 1;
+            return;
+        }
+
+        if (pid == 0) { // is child
+            executeBuiltinCommand(type);
+
+            fflush(stdout);
+            fflush(stderr);
+
+            _exit(exitStatus);
+        }
+
+        addChildPID(pid);
+        exitStatus = 0;
+    } else executeBuiltinCommand(type);
+}
+
+void executeBuiltinCommand(CommandType type) {
+    switch (type) {
     case OUTPUT_DEBUG:
         executeOutputDebug();
         break;
@@ -1496,8 +1638,17 @@ void executeCommand(CommandType type) {
     case PINFO:
         executePinfo();
         break;
+    case WAITONE_BASE:
+        executeWaitoneBase();
+        break;
+    case WAITONE_PID:
+        executeWaitonePID();
+        break;
+    case WAITALL:
+        executeWaitall();
+        break;
     default:
         printf("Error while parsing command\n");
-        exit(1);
+        exitStatus = 1;
     }
 }
