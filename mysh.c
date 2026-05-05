@@ -8,10 +8,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define MAX_TOKENS 30
-char *tokens[MAX_TOKENS];
+char *tokens[MAX_TOKENS + 1];
 int tokenCount = 0;
 
 int debug = 0;
@@ -21,8 +22,10 @@ char procPath[1024] = "/proc";
 
 typedef enum {
     EMPTY,
-    UNKNOWN_COMMAND,
     FALSE_INPUT, // not error, change exit status
+
+    FOREIGN_COMMAND_BACKGROUND,
+    FOREIGN_COMMAND_FOREGROUND,
 
     OUTPUT_DEBUG,
     SET_DEBUG,
@@ -78,6 +81,7 @@ void printTokens(void);
 void printCommand(CommandType type);
 
 CommandType parse(void);
+CommandType parseForeignCommand(void);
 CommandType parseDebug(void);
 CommandType parsePrompt(void);
 CommandType parseStatus(void);
@@ -160,6 +164,8 @@ const DispatchTable dispatchTable[] = {
 void executeCommand(CommandType type);
 
 void execute(void);
+void executeForeignCommandBackground(void);
+void executeForeignCommandForeground(void);
 void executeDebug(void);
 void executePrompt(void);
 void executeStatus(void);
@@ -206,7 +212,7 @@ int main(void) {
 
     while (true) {
         if (interactive) {
-            printf("mysh> ");
+            printf("%s> ", prompt);
             fflush(stdout);
         }
 
@@ -237,6 +243,8 @@ int main(void) {
 
 
 int tokenize(char *line) {
+
+    for (int i = 0; i <= MAX_TOKENS; i++) tokens[i] = NULL;
 
     int i = 0;
     bool start = true;
@@ -293,6 +301,7 @@ int tokenize(char *line) {
         i++;
     }
 
+    tokens[tokenCount] = NULL;
     return exitStatus;
 }
 
@@ -304,7 +313,7 @@ void printTokens(void) {
 
 void printCommand(CommandType type) {
     if (tokenCount == 0) return;
-    if (type != UNKNOWN_COMMAND) {
+    if (type != FOREIGN_COMMAND_FOREGROUND && type != FOREIGN_COMMAND_BACKGROUND) {
         printf("Executing builtin '%s' in ", tokens[0]);
         if (strcmp(tokens[tokenCount - 1], "&") == 0) {
             printf("background\n");
@@ -320,6 +329,11 @@ void printCommand(CommandType type) {
         }
         printf("'\n");
     }
+}
+
+CommandType parseUnknownCommand(void) {
+    if (tokenCount > 1 && strcmp(tokens[tokenCount - 1], "&") == 0) return FOREIGN_COMMAND_BACKGROUND;
+    else return FOREIGN_COMMAND_FOREGROUND;
 }
 
 CommandType parseDebug(void) {
@@ -543,7 +557,71 @@ CommandType parse(void) {
     if (strcmp(tokens[tokenCount - 1], "&") == 0)
         printf("Background: 1\n");
 
-    return UNKNOWN_COMMAND;
+    return parseUnknownCommand();
+}
+
+void executeForeignCommandForeground(void) {
+
+    fflush(stdout);
+    fflush(stderr);
+ 
+    pid_t pid = fork();
+    if (pid == -1) {
+        printf("foreign foreground command: fork failed\n");
+        exitStatus = 1;
+        return;
+    }
+
+    if (pid == 0) { // is child
+        execvp(tokens[0], tokens);
+        
+        // does not happen on success
+        printf("exec: No such file or directory\n");
+        fflush(stdout);
+        _exit(127);
+    }
+
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+        printf("foreign foreground command: waitpit failed\n");
+        exitStatus = 1;
+        return;
+    }
+
+    if (WIFEXITED(status)) {
+        exitStatus = WEXITSTATUS(status);
+    } else {
+        exitStatus = 1;
+    }
+}
+
+void executeForeignCommandBackground(void) {
+
+    if (tokenCount > 1) {
+        tokens[tokenCount - 1] = NULL;
+        tokenCount--;
+    }
+
+    fflush(stdout);
+    fflush(stderr);
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        printf("foreign background command: fork failed\n");
+        exitStatus = 1;
+        return;
+    }
+
+    if (pid == 0) { // is child
+        execvp(tokens[0], tokens);
+        
+        // does not happen on success
+        printf("exec: No such file or directory\n");
+        fflush(stdout);
+        _exit(127);
+    }
+
+    exitStatus = 0;
 }
 
 void executeOutputDebug(void) {
@@ -1230,7 +1308,7 @@ int getProcessInfo(char *pidName, ProcessInfo *process) {
     strcpy(process->name, &line[nameI]);
     process->state = line[stateI];
     process->ppid = atoi(&line[ppidI]);
-    
+
     return 1;
 }
 
@@ -1277,8 +1355,14 @@ void executeCommand(CommandType type) {
     switch (type) {
     case EMPTY:
         break;
-    case UNKNOWN_COMMAND || FALSE_INPUT:
+    case FALSE_INPUT:
         exitStatus = 1;
+        break;
+    case FOREIGN_COMMAND_BACKGROUND:
+        executeForeignCommandBackground();
+        break;
+    case FOREIGN_COMMAND_FOREGROUND:
+        executeForeignCommandForeground();
         break;
     case OUTPUT_DEBUG:
         executeOutputDebug();
