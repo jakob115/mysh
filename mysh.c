@@ -18,6 +18,15 @@ int tokenCount = 0;
 
 bool background = false;
 
+typedef struct {
+    bool inputRedirect;
+    char inputRedirectArg[128];
+    bool outputRedirect;
+    char outputRedirectArg[128];
+} Redirects;
+
+Redirects redirect;
+
 int debug = 0;
 char prompt[9] = "mysh";
 int exitStatus = 0;
@@ -199,7 +208,7 @@ const DispatchTable dispatchTable[] = {
     {"waitall",  parseWaitall },
 };
 
-void executeCommand(CommandType type, bool background);
+void executeCommand(CommandType type, bool background, Redirects redirect);
 
 void executeBuiltinCommand(CommandType type);
 
@@ -254,6 +263,11 @@ int main(void) {
     char line[128];
     bool interactive = isatty(STDIN_FILENO);
 
+
+    if (setvbuf(stdin, NULL, _IONBF, 0) != 0) {
+        perror("setvbuf stdin failed");
+        return 1;
+    }
     srand(time(NULL));
 
     while (true) {
@@ -281,7 +295,7 @@ int main(void) {
 
         if (debug > 0) printCommand(r);
 
-        executeCommand(r, background);
+        executeCommand(r, background, redirect);
 
         fflush(stdout);
         fflush(stderr);
@@ -590,32 +604,47 @@ CommandType parse(void) {
         if (tokenCount == 0) return FALSE_INPUT;
     }
 
+    redirect.inputRedirect = false;
+    redirect.inputRedirectArg[0] = '\0';
+    redirect.outputRedirect = false;
+    redirect.outputRedirectArg[0] = '\0';
+
+    int newI = 0;
+    for (int i = 0; i < tokenCount; i++) {
+        char *token = tokens[i];
+
+        if (token[0] == '<') {
+            redirect.inputRedirect = true;
+            snprintf(redirect.inputRedirectArg,
+                     sizeof(redirect.inputRedirectArg),
+                     "%s",
+                     &token[1]);
+
+        } else if (token[0] == '>') {
+            redirect.outputRedirect = true;
+            snprintf(redirect.outputRedirectArg,
+                     sizeof(redirect.outputRedirectArg),
+                     "%s",
+                     &token[1]);
+
+        } else {
+            tokens[newI] = tokens[i];
+            newI++;
+        }
+    }
+    tokenCount = newI;
+    tokens[tokenCount] = NULL;
+
+    if (debug > 0) {
+        if (redirect.inputRedirect) printf("Input redirect: '%s'\n", redirect.inputRedirectArg);
+        if (redirect.outputRedirect) printf("Output redirect: '%s'\n", redirect.outputRedirectArg);
+        if (background) printf("Background: 1\n");
+    }
+
     for (size_t i = 0; i < sizeof(dispatchTable) / sizeof(dispatchTable[0]); i++) {
         if (strcmp(tokens[0], dispatchTable[i].name) == 0) {
             return dispatchTable[i].parse();
         }
-    }
-
-    bool inputRedirect = false;
-    char *inputRedirect_arg;
-    bool outputRedirect = false;
-    char *outputRedirect_arg;
-
-    for (int i = 0; i < tokenCount; i++) {
-        char c = tokens[i][0];
-        if (c == '<') {
-            inputRedirect = true;
-            inputRedirect_arg = &tokens[i][1];
-        } else if (c == '>') {
-            outputRedirect = true;
-            outputRedirect_arg = &tokens[i][1];
-        }
-    }
-
-    if (debug > 0) {
-        if (inputRedirect) printf("Input redirect: '%s'\n", inputRedirect_arg);
-        if (outputRedirect) printf("Output redirect: '%s'\n", outputRedirect_arg);
-        if (background) printf("Background: 1\n");
     }
 
     return FOREIGN_COMMAND;
@@ -1465,14 +1494,8 @@ void executeForeignCommandInBackground(void) {
     exitStatus = 0;
 }
 
-void executeCommand(CommandType type, bool background) {
-    if (type == EMPTY) {
-        exitStatus = 0;
-        return;
-    } else if (type == FALSE_INPUT) {
-        exitStatus = 1;
-        return;
-    } else if (type == FOREIGN_COMMAND) {
+void executeBackgroundCommand(CommandType type, bool background) {
+    if (type == FOREIGN_COMMAND) {
         if (background) executeForeignCommandInBackground();
         else executeForeignCommandInForeground();
         return;
@@ -1502,6 +1525,118 @@ void executeCommand(CommandType type, bool background) {
         addChildPID(pid);
         exitStatus = 0;
     } else executeBuiltinCommand(type);
+}
+void executeCommand(CommandType type, bool background, Redirects redirect) {
+
+    if (type == EMPTY) {
+        exitStatus = 0;
+        return;
+    } else if (type == FALSE_INPUT) {
+        exitStatus = 1;
+        return;
+    }
+
+    // Does all the redirects
+    fflush(stdout);
+    fflush(stderr);
+
+    int savedStdin = -1;
+    int savedStdout = -1;
+    if (redirect.inputRedirect) {
+        savedStdin = dup(STDIN_FILENO);
+        if (savedStdin == -1) {
+            perror("executeCommand: dup stdin failed");
+            exitStatus = 1;
+            return;
+        }
+        
+        int fdin = open(redirect.inputRedirectArg, O_RDONLY);
+        if (fdin == -1) {
+            perror("executeCommand: error opening input file");
+            close(savedStdin);
+            exitStatus = 1;
+            return;
+        }
+        if (dup2(fdin, STDIN_FILENO) == -1) {
+            perror("executeCommand: error during dup2 of input file");
+            close(savedStdin);
+            close(fdin);
+            exitStatus = 1;
+            return;
+        }
+        close(fdin);
+    }
+    if (redirect.outputRedirect) {
+        savedStdout = dup(STDOUT_FILENO);
+        if (savedStdout == -1) {
+            perror("executeCommand: dup stdout failed");
+
+            if (savedStdin != -1) {
+                dup2(savedStdin, STDIN_FILENO);
+                close(savedStdin);
+            }
+
+            exitStatus = 1;
+            return;
+        }
+
+        int fdout = open(redirect.outputRedirectArg, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fdout == -1) {
+            perror("executeCommand: error opening output file");
+            close(savedStdout);
+
+            if (savedStdin != -1) {
+                dup2(savedStdin, STDIN_FILENO);
+                close(savedStdin);
+            }
+
+            exitStatus = 1;
+            return;
+        }
+        if (dup2(fdout, STDOUT_FILENO) == -1) {
+            perror("executeCommand: error during dup2 of output file");
+            close(savedStdout);
+            close(fdout);
+
+            if (savedStdin != -1) {
+                dup2(savedStdin, STDIN_FILENO);
+                close(savedStdin);
+            }
+
+            exitStatus = 1;
+            return;
+        }
+        close(fdout);
+    }
+
+
+    executeBackgroundCommand(type, background);
+    fflush(stdout);
+    fflush(stderr);
+
+
+    // closes and undoes redirects
+    if (redirect.inputRedirect) {
+        if (dup2(savedStdin, STDIN_FILENO) == -1) {
+            perror("executeCommand: error during dup2 of stdin");
+            close(savedStdin);
+            exitStatus = 1;
+            return;
+        }
+        clearerr(stdin);
+
+        close(savedStdin);
+    }
+    if (redirect.outputRedirect) {
+        if (dup2(savedStdout, STDOUT_FILENO) == -1) {
+            perror("executeCommand: error during dup2 of stdout");
+            close(savedStdout);
+            exitStatus = 1;
+            return;
+        }
+
+        close(savedStdout);
+    }
 }
 
 void executeBuiltinCommand(CommandType type) {
