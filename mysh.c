@@ -116,6 +116,7 @@ typedef enum {
     WAITONE_PID,
     WAITALL,
 
+    PIPES,
 } CommandType;
 
 int tokenize(char *line);
@@ -161,6 +162,7 @@ CommandType parsePids(void);
 CommandType parsePinfo(void);
 CommandType parseWaitone(void);
 CommandType parseWaitall(void);
+CommandType parsePipes(void);
 
 typedef CommandType (*ParserFn)(void);
 
@@ -206,6 +208,7 @@ const DispatchTable dispatchTable[] = {
     {"pinfo",    parsePinfo   },
     {"waitone",  parseWaitone },
     {"waitall",  parseWaitall },
+    {"pipes",    parsePipes   },
 };
 
 void executeCommand(CommandType type, bool background, Redirects redirect);
@@ -257,6 +260,7 @@ void executePinfo(void);
 void executeWaitoneBase(void);
 void executeWaitonePID(void);
 void executeWaitall(void);
+void executePipes(void);
 
 int main(void) {
 
@@ -589,6 +593,11 @@ CommandType parseWaitone(void) {
 
 CommandType parseWaitall(void) {
     if (tokenCount == 1) return WAITALL;
+    else return FALSE_INPUT;
+}
+
+CommandType parsePipes(void) {
+    if (tokenCount > 1) return PIPES;
     else return FALSE_INPUT;
 }
 
@@ -1436,6 +1445,110 @@ void executeWaitall(void) {
     exitStatus = 0;
 }
 
+int splitCommand(char *command, char **argv) {
+    int argc = 0;
+    int i = 0;
+
+    while (command[i] != '\0') {
+        while (command[i] == ' ') {
+            command[i] = '\0';
+            i++;
+        }
+
+        if (command[i] == '\0') break;
+
+        if (argc >= MAX_TOKENS + 1) return -1;
+        argv[argc] = &command[i];
+        argc++;
+
+        while (command[i] != '\0' && command[i] != ' ') {
+            i++;
+        }
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+void executePipeElement(char *command) {
+    char *argv[MAX_TOKENS + 1];
+
+    int argc = splitCommand(command, argv);
+
+    for (int i = 0; i < argc; i++) tokens[i] = argv[i];
+
+    tokens[argc] = NULL;
+    tokenCount = argc;
+    background = false;
+
+    CommandType type = parse();
+
+    if (type == EMPTY || type == FALSE_INPUT) _exit(1);
+
+    if (type == FOREIGN_COMMAND) {
+        execvp(tokens[0], tokens);
+        _exit(127);
+    }
+
+    executeBuiltinCommand(type);
+
+    fflush(stdout);
+    fflush(stderr);
+    _exit(exitStatus);
+}
+
+void executePipes(void) {
+    int commandCount = tokenCount - 1;
+
+    int prevFd = -1;
+    pid_t pids[MAX_TOKENS];
+
+    for (int i = 0; i < commandCount; i++) {
+        int fd[2] = {-1, -1};
+
+        if (i < commandCount - 1) pipe(fd);
+
+        pid_t pid = fork();
+
+        if (pid == 0) {
+            if (prevFd != -1) dup2(prevFd, STDIN_FILENO);
+            if (i < commandCount - 1) dup2(fd[1], STDOUT_FILENO);
+
+            if (prevFd != -1) close(prevFd);
+            if (fd[0] != -1) close(fd[0]);
+            if (fd[1] != -1) close(fd[1]);
+
+            char *argv[128];
+
+            executePipeElement(tokens[i + 1]);
+
+            _exit(127);
+        }
+
+        pids[i] = pid;
+
+        if (prevFd != -1) close(prevFd);
+        if (i < commandCount - 1) {
+            close(fd[1]);
+            prevFd = fd[0];
+        }
+    }
+
+    // Wait for all of them
+    int status;
+    for (int i = 0; i < commandCount; i++) {
+        waitpid(pids[i], &status, 0);
+    }
+
+    if (WIFEXITED(status)) {
+        exitStatus = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        exitStatus = 128 + WTERMSIG(status);
+    } else {
+        exitStatus = 1;
+    }
+}
+
 void executeForeignCommandInForeground(void) {
     fflush(stdout);
     fflush(stderr);
@@ -1549,7 +1662,7 @@ void executeCommand(CommandType type, bool background, Redirects redirect) {
             exitStatus = 1;
             return;
         }
-        
+
         int fdin = open(redirect.inputRedirectArg, O_RDONLY);
         if (fdin == -1) {
             perror("executeCommand: error opening input file");
@@ -1781,6 +1894,9 @@ void executeBuiltinCommand(CommandType type) {
         break;
     case WAITALL:
         executeWaitall();
+        break;
+    case PIPES:
+        executePipes();
         break;
     default:
         printf("Error while parsing command\n");
